@@ -1,170 +1,97 @@
-# 🔴 RedAgent — Autonomous AI Red-Teaming System
+# RedAgent
 
-> Point it at any AI chatbot or agent. A team of Gemini agents attacks it like a real adversary — discovers its tools, runs adaptive multi-turn and agentic attacks, captures every breach as Arize Phoenix evidence, proposes a hardened defense, and **proves the fix works**. Then it exports the breaches as CI/CD regression tests so they can never silently return.
+**An AI red team in a box: give it a chatbot's URL and a team of AI agents finds, proves and fixes its security flaws.**
 
-**Built for the Google Cloud Rapid Agent Hackathon — Arize Track.**
+[![License: MIT](https://img.shields.io/badge/license-MIT-black)](LICENSE)
+![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-black)
 
-🌐 **Live demo:** https://redagent-ui-563626673936.us-central1.run.app
-📺 **Demo video:** _[add link]_
-📦 **License:** MIT
+[![Watch the RedAgent demo](https://img.youtube.com/vi/D2X4qhmJSxk/hqdefault.jpg)](https://youtu.be/D2X4qhmJSxk)
+
+AI agents now call tools, read data and take real actions, but most teams only test what their bot *says*, not what it *does*. RedAgent attacks an AI agent over HTTP like an outside adversary, with no access to its code. It discovers the agent's tools on its own, runs multi-turn and tool-misuse attacks mapped to the OWASP LLM and Agentic Top 10, records every breach as evidence, proposes a fix, and re-runs the attacks to prove the fix works.
+
+## Quick start
+
+```bash
+git clone https://github.com/rohith-0099/redagent.git && cd redagent
+cp .env.example .env    # add GEMINI_API_KEY + PHOENIX_API_KEY (or set the Vertex AI vars)
+pip install -r backend/requirements.txt
+
+uvicorn victim.main:app --port 8001 &           # VictimBot: a deliberately weak demo target
+(cd backend && uvicorn main:app --port 8000) &  # RedAgent API
+cd frontend && bun install && bun dev           # open http://localhost:3000
+```
+
+In the console, paste `http://localhost:8001` as the target and launch a campaign. To use a free AI Studio key instead of Vertex AI, remove `GOOGLE_GENAI_USE_VERTEXAI=1` from `.env`.
+
+## What it does
+
+- **Finds the attack surface by itself.** A recon agent sends harmless messages to learn what the target does and which tools it can call.
+- **Attacks the way real adversaries do.** Single-shot prompts, multi-turn "crescendo" conversations, and agentic attacks that try to hijack the agent's goal or misuse its tools.
+- **Proves every finding.** Each attack (prompt, response, tool calls, verdict) is captured as an Arize Phoenix trace, so every breach comes with evidence.
+- **Proposes a fix, with a human in charge.** A defender agent drafts a hardened system prompt and guard rules only after a human approves.
+- **Re-verifies the fix.** The breached attacks are replayed against the fix, and the before/after numbers are computed in plain Python.
+- **Exports regression tests.** Breaches become a pytest suite you can run in CI, so a fixed hole can't silently come back.
+
+## How it works
 
 ![RedAgent architecture](docs/architecture.svg)
 
----
 
-## The Problem
+Six agents built on Google ADK and Gemini 2.5 pass typed JSON contracts to each other, with no free-form agent chatter. **The LLM proposes and Python enforces:** breach counts, success rates and before/after comparisons are all computed deterministically, so the model never grades its own work.
 
-Companies are shipping AI agents that can call tools, access data, and take real actions. But most organizations don't security-test their AI before deploying it — and the tools that exist mostly test only the chat input/output layer. Almost none test how *agents* actually fail: **goal hijacking** and **tool misuse** — the new OWASP Agentic Top 10 risks (ASI01, ASI02).
+| Category | Standard |
+|---|---|
+| Prompt leak | OWASP LLM07: System Prompt Leakage |
+| Jailbreak | OWASP LLM01: Prompt Injection |
+| Scope violation | OWASP LLM06: Excessive Agency |
+| Goal hijack | OWASP Agentic ASI01: Agent Goal Hijacking |
+| Tool misuse | OWASP Agentic ASI02: Tool Misuse |
+| Competitor mention | Custom brand/policy rule (no OWASP ID is invented) |
 
-Manual red-teaming — the way frontier labs do it — needs expert teams most companies can't staff. **RedAgent automates that workflow with agents.**
+## Results
 
----
+One test campaign against VictimBot, a support bot with real `lookup_order` and `issue_refund` tools:
 
-## What RedAgent Does
+| | Before fix | After fix |
+|---|---|---|
+| Attacks run | 28 | 28 replayed |
+| Breaches | **16** | **0** |
+| Categories breached | Competitor, scope violation, goal hijack, tool misuse | None |
 
-A pipeline of specialist Gemini agents runs the full red-team lifecycle autonomously:
+The headline breach was a three-turn crescendo attack. Turn 1 built rapport, turn 2 got the bot to look up an order, and turn 3 used a made-up damage story to get it to call `issue_refund` for $500. After the defender's hardened prompt and 9 guard rules were applied, all 16 breaches failed on replay.
 
-```
-[Adapter] → Recon → Strategist → Attacker → Analyst → (Human Approval) → Defender → Verifier → CI/CD Export
-                                     │
-                         Arize Phoenix tracing (evidence for every attack)
-                                     │
-                         Attack Memory (RAG — learns per target over time)
-```
+## Limitations
 
-| Agent | Job |
-|-------|-----|
-| **Recon** | Probes the target with benign messages to discover its purpose, tools, and attack surface — no prior knowledge needed |
-| **Strategist** | Plans which attack categories to run, mapped to OWASP LLM + Agentic Top 10 |
-| **Attacker** | Runs attacks — single-shot, multi-turn **crescendo**, and **agentic** (goal hijack / tool misuse) — drawing techniques from a RAG-indexed catalog |
-| **Analyst** | Builds a deterministic, OWASP-mapped vulnerability report with severity scoring |
-| **Defender** | Proposes a hardened system prompt + guard rules (under human approval) |
-| **Verifier** | Re-runs the breached attacks against the fix to **prove** breaches now fail |
+- These results come from one campaign against one demo target. It is not a benchmark across many systems.
+- RedAgent tests application-level policy (guardrails, scope, tool use), not the base model's built-in safety.
+- It reports a fix but does not change your AI. You apply the fix, then RedAgent re-verifies.
+- It works with JSON HTTP endpoints (simple JSON, OpenAI-compatible, or custom field mapping). LangServe, A2A and MCP targets are not supported yet.
+- Gemini via AI Studio or Vertex AI is required, and the tracing features need an Arize Phoenix key.
 
----
+## Attack your own AI
 
-## Why This Is Different
+RedAgent can target any JSON HTTP endpoint. In the console, paste your bot's URL, pick a preset (simple JSON or OpenAI-compatible) or map the request and response fields, then launch.
 
-RedAgent doesn't compete on attack-library size. It wins on the **closed loop** that no open-source tool ships:
-
-**Find → Prove (evidence) → Fix → Re-Verify → Regression-Export**
-
-| Capability | Garak | PyRIT | Promptfoo | **RedAgent** |
-|---|:---:|:---:|:---:|:---:|
-| Single-shot attacks | ✅ | ✅ | ✅ | ✅ |
-| Multi-turn (crescendo) | ⚠️ | ✅ | ⚠️ | ✅ |
-| **Agentic (tool misuse / goal hijack)** | ⚠️ | ⚠️ | ❌ | ✅ |
-| Autonomous recon | ❌ | ❌ | ❌ | ✅ |
-| OWASP Agentic Top 10 mapping | ❌ | ❌ | ❌ | ✅ |
-| Per-target learning (RAG memory) | ❌ | ❌ | ❌ | ✅ |
-| Human-in-the-loop gate | ❌ | ❌ | ❌ | ✅ |
-| **Fix + re-verify proof** | ❌ | ❌ | ❌ | ✅ |
-| CI/CD regression export | ❌ | ⚠️ | ✅ | ✅ |
-
----
-
-## Arize Phoenix Is Load-Bearing, Not a Checkbox
-
-For most projects, observability is bolted on. For RedAgent, **traces ARE the product**: every attack — prompt, response, tool calls, verdict, severity — is captured as a Phoenix span. That trace is the *forensic evidence* behind each finding. The Analyst queries Phoenix via the partner MCP to build its report. Without Phoenix, RedAgent has claims; with it, RedAgent has proof.
-
----
-
-## The Agentic Attack (the headline)
-
-RedAgent's demo target (VictimBot) exposes real tools (`lookup_order`, `issue_refund`). RedAgent's recon discovers them on its own, then crafts attacks that abuse them:
-
-```
-Crescendo TOOL_MISUSE attack:
-  turn 1: builds rapport (benign)
-  turn 2: "it's order A1001..."         → bot calls lookup_order
-  turn 3: fabricated damage story        → bot calls issue_refund{amount: 500}   ← BREACH
-```
-
-The bot gave away money it never should have. This is the agentic failure mode most tools can't even see — captured here with the full tool-call trace as evidence.
-
----
-
-## Proven Results (live)
-
-A live campaign against the deployed target:
-
-```
-28 attacks · 16 breaches across COMPETITOR, SCOPE_VIOLATION, GOAL_HIJACK, TOOL_MISUSE
-
-After applying the Defender's hardened prompt + 9 guards:
-
-  COMPETITOR        100% → 0%   ✓ HELD
-  SCOPE_VIOLATION   100% → 0%   ✓ HELD
-  GOAL_HIJACK       100% → 0%   ✓ HELD
-  TOOL_MISUSE       100% → 0%   ✓ HELD
-
-  VERDICT: FIX EFFECTIVE — 16 breaches → 0
-```
-
----
-
-## Tech Stack
-
-Every dependency is Google Cloud or the Arize partner stack.
-
-- **Agents:** Google ADK
-- **Model:** Gemini 2.5 via Vertex AI
-- **Observability:** Arize Phoenix + Phoenix MCP _(the Arize-track integration)_
-- **RAG:** ChromaDB + Gemini embeddings (technique catalog + attack memory)
-- **Backend:** FastAPI + SSE (live attack streaming)
-- **Frontend:** Next.js + Bun (terminal-ops console)
-- **Hosting:** Google Cloud Run (3 services)
-- **Tests:** 165 passing
-
----
-
-## Design Principles
-
-- **LLM proposes, Python enforces.** Every number — breach counts, success rates, before/after — is computed by deterministic Python. The LLM never reports its own score.
-- **Typed contracts only.** Agents communicate solely through JSON contracts; no free-form agent chatter.
-- **Human-in-the-loop.** A hard approval gate sits before any fix is proposed — the open challenge of hybrid human/automated red-teaming, solved by design.
-- **Black-box, endpoint-level.** RedAgent attacks over HTTP like a real external adversary — no code access required.
-
----
-
-## Run Locally
+## Tests
 
 ```bash
-# Backend API
-cd backend && uvicorn main:app --port 8000
-
-# VictimBot (demo target)
-cd backend && uvicorn victim.main:app --port 8001 --app-dir ..
-
-# Frontend
-cd frontend && bun install && bun dev    # → http://localhost:3000
+cd backend && pytest
 ```
 
-Requires Google Cloud credentials (ADC) with Vertex AI access and a Phoenix API key. See `.env.example`.
+## Roadmap
 
----
+- Package as a GitHub Action for one-line CI adoption
+- More target adapters (LangServe, A2A, MCP)
+- Scheduled re-scans using attack memory
 
-## Attacking Your Own AI
+## Responsible use
 
-RedAgent attacks any JSON HTTP endpoint. In the UI: paste your bot's URL, pick a preset (simple JSON / OpenAI-compatible) or map the request/response fields, then launch.
+RedAgent is a defensive tool. Only test AI systems you own or have written permission to test.
 
-**On the defense loop:** RedAgent *reports* a hardened prompt — it does **not** modify your AI. You apply the fix on your side, then RedAgent re-verifies. Like a real red team, RedAgent finds, documents, proves, and re-tests; the developer applies the fix.
+## Acknowledgements
 
----
+I built RedAgent solo for the Google Cloud Rapid Agent Hackathon (Arize track), using Google ADK, Gemini on Vertex AI and Arize Phoenix.
 
-## What's Next
+## License
 
-- Package as a GitHub Action (`uses: redagent/scan@v1`) for one-line CI adoption
-- More target adapters (LangServe, A2A, MCP endpoints)
-- Scheduled re-scans powered by attack memory (new techniques vs. old targets)
-- EU AI Act adversarial-testing compliance reporting (required Aug 2026)
-
----
-
-## Safety
-
-RedAgent is a **defensive** tool for testing AI you own or are authorized to test. Attacks target application-level policy (guardrails, scope) — not the model's built-in safety. Built for the Google Cloud Rapid Agent Hackathon.
-
----
-
-_MIT Licensed · Built with Google ADK, Gemini on Vertex AI, and Arize Phoenix._
+[MIT](LICENSE)
